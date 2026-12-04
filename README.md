@@ -735,7 +735,8 @@ Start with `kubectl -n <namespace> logs deploy/<release>-cloudflared-<name>` and
 
 ## Contributing
 
-Run these before opening a pull request. CI runs the same, plus kubeconform in strict mode on
+Read [AGENTS.md](AGENTS.md) for the standards and the checks that must pass. Run these before
+opening a pull request. CI runs the same, plus kubeconform in strict mode on
 every rendered example.
 
 ```sh
