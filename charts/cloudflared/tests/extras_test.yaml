@@ -1,0 +1,73 @@
+---
+suite: cloudflared optional objects
+values: [values-fixture.yaml]
+release: {name: t, namespace: cf}
+tests:
+  - it: creates a PodDisruptionBudget per tunnel by default
+    templates: [poddisruptionbudget.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.maxUnavailable, value: 1}
+
+  - it: creates no SCC RBAC under restricted-v2
+    templates: [openshift-scc-rbac.yaml]
+    set: {platform: openshift}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: grants use of a named SCC on OpenShift
+    templates: [openshift-scc-rbac.yaml]
+    set: {platform: openshift, openshift.scc: nonroot-v2}
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal:
+          path: rules[0]
+          value: {apiGroups: [security.openshift.io], resources: [securitycontextconstraints], resourceNames: [nonroot-v2], verbs: [use]}
+        documentIndex: 0
+      - equal: {path: 'subjects[0].name', value: t-cloudflared}
+        documentIndex: 1
+
+  - it: creates no SCC RBAC off OpenShift
+    templates: [openshift-scc-rbac.yaml]
+    set: {platform: kubernetes, openshift.scc: nonroot-v2}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: denies ingress and allows DNS and the edge when the NetworkPolicy is on
+    templates: [networkpolicy.yaml]
+    set: {networkPolicy.enabled: true}
+    asserts:
+      - equal: {path: spec.ingress, value: []}
+      - contains:
+          path: spec.egress[1].ports
+          content: {port: 7844, protocol: UDP}
+      - equal: {path: 'spec.egress[1].to[0].ipBlock.cidr', value: 0.0.0.0/0}
+
+  - it: opens the metrics port to metricsFrom and appends extraEgress
+    templates: [networkpolicy.yaml]
+    set:
+      networkPolicy:
+        enabled: true
+        metricsFrom: [{namespaceSelector: {matchLabels: {name: monitoring}}}]
+        extraEgress: [{to: [{podSelector: {}}], ports: [{port: 8080}]}]
+    asserts:
+      - equal: {path: 'spec.ingress[0].ports[0].port', value: metrics}
+      - lengthEqual: {path: spec.egress, count: 3}
+
+  - it: creates a PodMonitor per tunnel when asked
+    templates: [podmonitor.yaml]
+    set: {metrics.podMonitor.enabled: true}
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: 'spec.podMetricsEndpoints[0].port', value: metrics}
+
+  - it: creates a metrics Service per tunnel when asked
+    templates: [service.yaml]
+    set: {metrics.service.enabled: true}
+    asserts:
+      - hasDocuments: {count: 2}
+
+  - it: gives the service account no API token
+    templates: [serviceaccount.yaml]
+    asserts:
+      - equal: {path: automountServiceAccountToken, value: false}

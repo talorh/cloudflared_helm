@@ -1,0 +1,223 @@
+---
+# Each tunnel in `tunnels` becomes its own Deployment, ConfigMap and PodDisruptionBudget,
+# named <release>-cloudflared-<tunnel name>. values.schema.json documents every key.
+
+# auto: OpenShift when the cluster serves security.openshift.io/v1, otherwise kubernetes.
+# Set it explicitly when rendering offline (helm template, GitOps) as auto cannot see the cluster.
+# AKS, EKS, GKE and self-managed clusters use kubernetes.
+platform: auto
+
+openshift:
+  # SCC the pods must be admitted under, set as the openshift.io/required-scc annotation
+  # (honoured from OpenShift 4.17, ignored before). restricted-v2 needs no extra RBAC.
+  # Any other name also creates a Role and RoleBinding that let the service account use it,
+  # and keeps the image's fixed UID 65532, so pick one that allows it, such as nonroot-v2.
+  scc: restricted-v2
+
+image:
+  registry: docker.io
+  repository: cloudflare/cloudflared
+  # Defaults to the chart appVersion. Cloudflare supports releases up to a year old.
+  tag: ""
+  # sha256:... Takes precedence over tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  # Defaults to the full name.
+  name: ""
+  # For example eks.amazonaws.com/role-arn or azure.workload.identity/client-id when a
+  # Secrets Store CSI provider reads the tunnel secret from a cloud vault.
+  annotations: {}
+  labels: {}
+
+# Settings every tunnel inherits. A tunnel's own key replaces the default whole; maps are
+# not merged.
+tunnelDefaults:
+  replicas: 2
+  protocol: auto
+  loglevel: info
+  # auto, "4" or "6"
+  edgeIpVersion: auto
+  # For example us. Empty uses the global edge.
+  region: ""
+  # Drain time on SIGTERM. Keep below terminationGracePeriodSeconds.
+  gracePeriod: 30s
+  # Require post-quantum key agreement. Needs QUIC, so not protocol http2.
+  postQuantum: true
+  # Tags reported with the connector.
+  tags: {}
+  # Default originRequest for every ingress rule of locally managed tunnels.
+  originRequest: {}
+  # Any further cloudflared config.yaml key, merged last.
+  extraConfig: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# Tunnels to run. A tunnel with `ingress` is locally managed and needs a tunnelId and
+# credentials JSON. One without is remotely managed: its routes live in the Cloudflare
+# dashboard and it needs a token.
+#
+# Each tunnel takes its secret from exactly one of:
+#   tunnelTokens / tunnelCredentials below (the chart creates a Secret),
+#   existingSecret (a Secret you create), or
+#   secretProviderClass (Secrets Store CSI, such as Azure Key Vault, AWS Secrets Manager or
+#   Google Secret Manager).
+#
+# tunnels:
+#   - name: web
+#
+#   - name: web-vault
+#     existingSecret:
+#       name: web-tunnel-token
+#       key: token
+#
+#   - name: intranet
+#     tunnelId: 11111111-2222-4333-8444-555555555555
+#     replicas: 3
+#     ingress:
+#       - hostname: wiki.example.net
+#         service: http://wiki.intranet.svc.cluster.local:8080
+#       - service: http_status:404
+#
+#   - name: paused
+#     enabled: false
+tunnels: []
+
+# Tokens keyed by tunnel name. Keep them out of the main values file: pass a separate,
+# encrypted values file (helm-secrets, SOPS) or --set-file, and never commit plaintext.
+tunnelTokens: {}
+# Credentials JSON keyed by tunnel name, as a map or a JSON string:
+#   intranet: {AccountTag: ..., TunnelID: ..., TunnelSecret: ...}
+tunnelCredentials: {}
+
+# Secrets Store CSI Driver used by tunnels with secretProviderClass. A tunnel can override it
+# with secretProviderClass.driver.
+secretsStoreCsi:
+  # secrets-store.csi.k8s.io: the upstream driver (AKS add-on, EKS with ASCP, the OpenShift
+  # operator, self-managed clusters). secrets-store-gke.csi.k8s.io: GKE's managed Secret
+  # Manager add-on.
+  driver: secrets-store.csi.k8s.io
+
+# Port for /ready and /metrics. cloudflared binds it on all pod addresses so the kubelet
+# can probe it. Restrict who can reach it with networkPolicy.
+metrics:
+  port: 2000
+  # A ClusterIP Service per tunnel, for scraping without the Prometheus Operator.
+  service:
+    enabled: false
+    annotations: {}
+  # A PodMonitor per tunnel (Prometheus Operator, OpenShift user workload monitoring).
+  podMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+# Let cloudflared send ICMP (ping, traceroute) to private network origins by setting the
+# namespaced, safe sysctl net.ipv4.ping_group_range for the pod. No SCC change is needed
+# on OpenShift.
+icmpProxy: true
+
+# Run `cloudflared tunnel ingress validate` in an init container before a locally
+# managed tunnel starts, so a bad rule fails the rollout instead of the connector.
+validateIngress: true
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+# Spread replicas of each tunnel across zones and nodes, best effort.
+topologySpread:
+  enabled: true
+  zone: ScheduleAnyway
+  node: ScheduleAnyway
+
+terminationGracePeriodSeconds: 45
+
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# The pod and container security contexts meet Pod Security "restricted" and OpenShift
+# restricted-v2. On OpenShift with restricted-v2, runAsUser, runAsGroup and fsGroup are
+# left out so the SCC can assign the namespace's UID range.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop: [ALL]
+
+startupProbe:
+  httpGet:
+    path: /ready
+    port: metrics
+  periodSeconds: 2
+  failureThreshold: 30
+  timeoutSeconds: 2
+
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: metrics
+  periodSeconds: 10
+  failureThreshold: 3
+  timeoutSeconds: 2
+
+livenessProbe:
+  httpGet:
+    path: /ready
+    port: metrics
+  periodSeconds: 10
+  failureThreshold: 6
+  timeoutSeconds: 2
+
+networkPolicy:
+  enabled: false
+  # Destinations for TCP and UDP 7844 (tunnel connections) and TCP 443 (Cloudflare API).
+  # Narrow them to Cloudflare's published ranges if your CNI enforces CIDRs on egress.
+  edgeCidrs:
+    - 0.0.0.0/0
+    - ::/0
+  # Peers allowed to reach the metrics port, as NetworkPolicy "from" entries.
+  metricsFrom: []
+  # Egress to your origins, as NetworkPolicy egress rules. Without these, a locally
+  # managed tunnel cannot reach in-cluster services.
+  extraEgress: []
+
+podAnnotations: {}
+podLabels: {}
+commonLabels: {}
+
+priorityClassName: ""
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations: []
+affinity: {}
+dnsPolicy: ""
+dnsConfig: {}
+
+# Extra volumes, for example an origin CA bundle referenced by originRequest.caPool.
+extraVolumes: []
+extraVolumeMounts: []

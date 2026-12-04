@@ -1,0 +1,87 @@
+---
+suite: cloudflared input validation
+templates: [deployment.yaml]
+release: {name: t, namespace: cf}
+tests:
+  - it: renders nothing without tunnels
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: rejects a name Kubernetes cannot use
+    set:
+      tunnels: [{name: web_1, existingSecret: {name: x}}]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects duplicate names
+    set:
+      tunnels: [{name: a, existingSecret: {name: x}}, {name: a, existingSecret: {name: y}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'name "a" is used twice'}
+
+  - it: rejects a tunnel without a secret source
+    set:
+      tunnels: [{name: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "needs exactly one secret source"}
+
+  - it: rejects a tunnel with two secret sources
+    set:
+      tunnels: [{name: a, existingSecret: {name: x}, secretProviderClass: {name: y}}]
+    asserts:
+      - failedTemplate: {errorPattern: "found 2: existingSecret, secretProviderClass"}
+
+  - it: rejects a malformed token
+    set:
+      tunnels: [{name: a}]
+      tunnelTokens: {a: not-a-token}
+    asserts:
+      - failedTemplate: {errorPattern: "token is not well formed"}
+
+  - it: rejects credentials missing a key
+    set:
+      tunnels: [{name: a, ingress: [{service: "http_status:404"}]}]
+      tunnelCredentials: {a: {AccountTag: x, TunnelID: 11111111-2222-4333-8444-555555555555}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs AccountTag, TunnelSecret and TunnelID"}
+
+  - it: rejects a token for a tunnel with ingress rules
+    set:
+      tunnels: [{name: a, ingress: [{service: "http_status:404"}]}]
+      tunnelTokens: {a: eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJ0IjoiMTExMTExMTEtMjIyMi00MzMzLTg0NDQtNTU1NTU1NTU1NTU1IiwicyI6IlptRnJaUT09In0=}
+    asserts:
+      - failedTemplate: {errorPattern: "needs credentials JSON, not a token"}
+
+  - it: rejects a locally managed tunnel without a tunnel ID
+    set:
+      tunnels: [{name: a, existingSecret: {name: x}, ingress: [{service: "http_status:404"}]}]
+    asserts:
+      - failedTemplate: {errorPattern: "need tunnelId"}
+
+  - it: rejects ingress without a catch-all last rule
+    set:
+      tunnels:
+        - name: a
+          existingSecret: {name: x}
+          tunnelId: 11111111-2222-4333-8444-555555555555
+          ingress: [{hostname: a.example.com, service: "http://a"}]
+    asserts:
+      - failedTemplate: {errorPattern: "last ingress rule must match everything"}
+
+  - it: rejects post-quantum over HTTP/2
+    set:
+      tunnels: [{name: a, existingSecret: {name: x}, protocol: http2}]
+    asserts:
+      - failedTemplate: {errorPattern: "http2 cannot carry post-quantum"}
+
+  - it: rejects unknown tunnel keys
+    set:
+      tunnels: [{name: a, existingSecret: {name: x}, replica: 3}]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects object names over 63 characters
+    set:
+      tunnels: [{name: abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghi, existingSecret: {name: x}}]
+    asserts:
+      - failedTemplate: {}

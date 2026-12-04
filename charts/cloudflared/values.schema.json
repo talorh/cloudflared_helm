@@ -1,0 +1,239 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "cloudflared chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+    },
+    "csiDriver": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "probe": {
+      "description": "A Kubernetes probe. An empty map turns the probe off.",
+      "type": "object"
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "requests": {"type": "object"},
+        "limits": {"type": "object"},
+        "claims": {"type": "array"}
+      },
+      "additionalProperties": false
+    },
+    "tunnelSettings": {
+      "description": "Keys a tunnel can set or inherit from tunnelDefaults.",
+      "type": "object",
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 0, "description": "Connector pods for the tunnel."},
+        "protocol": {"enum": ["auto", "quic", "http2"]},
+        "loglevel": {"enum": ["debug", "info", "warn", "error", "fatal"]},
+        "edgeIpVersion": {"anyOf": [{"enum": ["auto", "4", "6"]}, {"enum": [4, 6]}]},
+        "region": {"type": "string", "description": "Edge region, for example us. Empty uses the global edge."},
+        "gracePeriod": {"$ref": "#/definitions/duration"},
+        "postQuantum": {"type": "boolean", "description": "Require post-quantum key agreement. Needs QUIC."},
+        "tags": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "number", "boolean"]},
+          "description": "Tags reported with the connector."
+        },
+        "originRequest": {"type": "object", "description": "Default originRequest for every ingress rule."},
+        "extraConfig": {"type": "object", "description": "Further cloudflared config.yaml keys, merged last."},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    }
+  },
+  "properties": {
+    "global": {"type": "object"},
+    "platform": {
+      "enum": ["auto", "kubernetes", "openshift"],
+      "description": "auto detects OpenShift from the security.openshift.io/v1 API."
+    },
+    "openshift": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scc": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "description": "SCC the pods require. restricted-v2 needs no RBAC; any other gets a Role granting use."
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "registry": {"type": "string"},
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array", "items": {"type": "object", "required": ["name"]}},
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string"},
+        "annotations": {"type": "object"},
+        "labels": {"type": "object"}
+      }
+    },
+    "tunnelDefaults": {
+      "allOf": [{"$ref": "#/definitions/tunnelSettings"}],
+      "required": ["replicas", "protocol", "loglevel", "edgeIpVersion", "gracePeriod", "postQuantum"],
+      "properties": {
+        "replicas": {}, "protocol": {}, "loglevel": {}, "edgeIpVersion": {}, "region": {}, "gracePeriod": {},
+        "postQuantum": {}, "tags": {}, "originRequest": {}, "extraConfig": {}, "resources": {}
+      },
+      "additionalProperties": false
+    },
+    "tunnels": {
+      "type": "array",
+      "items": {
+        "allOf": [{"$ref": "#/definitions/tunnelSettings"}],
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "maxLength": 50,
+            "description": "Object name suffix and key in tunnelTokens or tunnelCredentials."
+          },
+          "enabled": {"type": "boolean", "description": "false scales the tunnel to zero and keeps its objects."},
+          "tunnelId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Locally managed tunnel UUID. Taken from tunnelCredentials when the chart holds them."
+          },
+          "ingress": {
+            "type": "array",
+            "items": {"type": "object", "required": ["service"]},
+            "description": "Locally managed ingress rules. The last must match everything."
+          },
+          "existingSecret": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "key": {"type": "string", "description": "Defaults to token, or credentials.json for locally managed tunnels."}
+            }
+          },
+          "secretProviderClass": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "file": {"type": "string", "description": "File the provider writes (objectAlias). Defaults to token or credentials.json."},
+              "driver": {"$ref": "#/definitions/csiDriver", "description": "Overrides secretsStoreCsi.driver for this tunnel."}
+            }
+          },
+          "replicas": {}, "protocol": {}, "loglevel": {}, "edgeIpVersion": {}, "region": {}, "gracePeriod": {},
+          "postQuantum": {}, "tags": {}, "originRequest": {}, "extraConfig": {}, "resources": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "tunnelTokens": {
+      "type": ["object", "string"],
+      "additionalProperties": {"type": "string"},
+      "description": "Tokens keyed by tunnel name, or the same as a JSON string."
+    },
+    "tunnelCredentials": {
+      "type": ["object", "string"],
+      "additionalProperties": {"type": ["object", "string"]},
+      "description": "Credentials JSON keyed by tunnel name, or the same as a JSON string."
+    },
+    "secretsStoreCsi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {
+          "$ref": "#/definitions/csiDriver",
+          "description": "CSI driver for secretProviderClass volumes. secrets-store-gke.csi.k8s.io on GKE's Secret Manager add-on."
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"enabled": {"type": "boolean"}, "annotations": {"type": "object"}}
+        },
+        "podMonitor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "interval": {"$ref": "#/definitions/duration"},
+            "scrapeTimeout": {"$ref": "#/definitions/duration"},
+            "labels": {"type": "object"}
+          }
+        }
+      }
+    },
+    "icmpProxy": {"type": "boolean"},
+    "validateIngress": {"type": "boolean"},
+    "podDisruptionBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "maxUnavailable": {"type": ["integer", "string"]}
+      }
+    },
+    "topologySpread": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "zone": {"enum": ["ScheduleAnyway", "DoNotSchedule"]},
+        "node": {"enum": ["ScheduleAnyway", "DoNotSchedule"]}
+      }
+    },
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 0},
+    "updateStrategy": {"type": "object"},
+    "podSecurityContext": {"type": "object"},
+    "securityContext": {"type": "object"},
+    "startupProbe": {"$ref": "#/definitions/probe"},
+    "readinessProbe": {"$ref": "#/definitions/probe"},
+    "livenessProbe": {"$ref": "#/definitions/probe"},
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "edgeCidrs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "metricsFrom": {"type": "array", "items": {"type": "object"}},
+        "extraEgress": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "podAnnotations": {"type": "object"},
+    "podLabels": {"type": "object"},
+    "commonLabels": {"type": "object"},
+    "priorityClassName": {"type": "string"},
+    "nodeSelector": {"type": "object"},
+    "tolerations": {"type": "array"},
+    "affinity": {"type": "object"},
+    "dnsPolicy": {"enum": ["", "ClusterFirst", "ClusterFirstWithHostNet", "Default", "None"]},
+    "dnsConfig": {"type": "object"},
+    "extraVolumes": {"type": "array"},
+    "extraVolumeMounts": {"type": "array"}
+  }
+}

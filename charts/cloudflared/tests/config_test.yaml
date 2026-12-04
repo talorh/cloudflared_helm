@@ -1,0 +1,81 @@
+---
+suite: cloudflared config
+templates: [configmap.yaml]
+values: [values-fixture.yaml]
+release: {name: t, namespace: cf}
+tests:
+  - it: writes a remotely managed config that reads the token from a file
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    asserts:
+      - equal:
+          path: 'data["config.yaml"]'
+          value: |
+            edge-ip-version: auto
+            grace-period: 30s
+            loglevel: info
+            metrics: 0.0.0.0:2000
+            no-autoupdate: true
+            post-quantum: true
+            protocol: auto
+            token-file: /etc/cloudflared/secret/token
+
+  - it: writes a locally managed config with tunnel ID from the credentials, tags and ingress
+    documentSelector: {path: metadata.name, value: t-cloudflared-intranet}
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^tunnel: 11111111-2222-4333-8444-555555555555$"
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^credentials-file: /etc/cloudflared/secret/credentials.json$"
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^tag:\\n- env=prod$"
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^- service: http_status:404$"
+      - notMatchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "token-file"
+
+  - it: lets a tunnel turn off post-quantum and use HTTP/2
+    set:
+      tunnels: [{name: web, protocol: http2, postQuantum: false}]
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^protocol: http2$"
+      - notMatchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "post-quantum"
+
+  - it: merges extraConfig last and sets region
+    set:
+      tunnels: [{name: web, region: us, extraConfig: {retries: 10, loglevel: debug}}]
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^retries: 10$"
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^loglevel: debug$"
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^region: us$"
+
+  - it: applies tunnelDefaults to every tunnel
+    set:
+      tunnelDefaults.loglevel: warn
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^loglevel: warn$"
+
+  - it: points the metrics listener at metrics.port
+    set:
+      metrics.port: 9100
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: "(?m)^metrics: 0.0.0.0:9100$"

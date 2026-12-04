@@ -1,0 +1,17 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $tunnel := include "cloudflared.tunnels" . | fromJsonArray }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $tunnel.resourceName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "cloudflared.tunnelLabels" (dict "root" $ "tunnel" $tunnel) | nindent 4 }}
+spec:
+  maxUnavailable: {{ $.Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "cloudflared.tunnelSelectorLabels" (dict "root" $ "tunnel" $tunnel) | nindent 6 }}
+{{- end }}
+{{- end }}

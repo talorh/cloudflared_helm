@@ -1,0 +1,19 @@
+---
+# EKS: tunnel token in AWS Secrets Manager, read through the Secrets Store CSI Driver and
+# the AWS provider (ASCP) with EKS Pod Identity. For IRSA instead, add the role ARN as
+# eks.amazonaws.com/role-arn under serviceAccount.annotations and drop usePodIdentity
+# from the SecretProviderClass. See the README for the SecretProviderClass.
+platform: kubernetes
+
+serviceAccount:
+  name: cloudflared
+
+tunnels:
+  - name: web
+    replicas: 3
+    secretProviderClass:
+      name: cloudflared-web
+
+# IPv6 clusters: let cloudflared reach the edge over IPv6.
+# tunnelDefaults:
+#   edgeIpVersion: "6"

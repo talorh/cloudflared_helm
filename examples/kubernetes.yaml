@@ -1,0 +1,32 @@
+---
+# Self-managed Kubernetes (kubeadm, k3s, RKE2, Talos and the like): the token comes from a
+# Secret you create (kubectl create secret generic web-tunnel --from-file=token=./token),
+# metrics go to kube-prometheus-stack, and the NetworkPolicy needs a CNI that enforces it,
+# such as Calico or Cilium.
+platform: kubernetes
+
+tunnels:
+  - name: web
+    existingSecret:
+      name: web-tunnel
+
+metrics:
+  podMonitor:
+    enabled: true
+    # kube-prometheus-stack only selects PodMonitors labelled with its release name.
+    labels:
+      release: kube-prometheus-stack
+
+networkPolicy:
+  enabled: true
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: web
+      ports:
+        - {port: 8080, protocol: TCP}

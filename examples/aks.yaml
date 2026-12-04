@@ -1,0 +1,29 @@
+---
+# AKS: tunnel token in Azure Key Vault, read through the Secrets Store CSI Driver add-on
+# (azure-keyvault-secrets-provider) with Microsoft Entra Workload ID. The federated
+# credential's subject is system:serviceaccount:<namespace>:cloudflared, so the service
+# account name is fixed here. See the README for the SecretProviderClass.
+platform: kubernetes
+
+serviceAccount:
+  name: cloudflared
+
+tunnels:
+  - name: web
+    replicas: 3
+    secretProviderClass:
+      name: cloudflared-web
+
+topologySpread:
+  enabled: true
+  zone: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: web
+      ports:
+        - {port: 8080, protocol: TCP}

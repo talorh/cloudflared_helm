@@ -1,0 +1,39 @@
+---
+# OpenShift: pods are admitted under restricted-v2 with a UID from the namespace range.
+# The token comes from a Secret you create (oc create secret generic web-tunnel
+# --from-file=token=./token). Metrics go to user workload monitoring.
+platform: openshift
+
+openshift:
+  scc: restricted-v2
+
+tunnels:
+  - name: web
+    existingSecret:
+      name: web-tunnel
+  - name: intranet
+    tunnelId: 11111111-2222-4333-8444-555555555555
+    existingSecret:
+      name: intranet-tunnel
+    ingress:
+      - hostname: wiki.example.net
+        service: http://wiki.intranet.svc.cluster.local:8080
+      - service: http_status:404
+
+metrics:
+  podMonitor:
+    enabled: true
+
+networkPolicy:
+  enabled: true
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: openshift-user-workload-monitoring
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: intranet
+      ports:
+        - {port: 8080, protocol: TCP}

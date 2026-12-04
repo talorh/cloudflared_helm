@@ -1,0 +1,23 @@
+---
+apiVersion: v2
+name: cloudflared
+description: Run Cloudflare Tunnel connectors (cloudflared) on Kubernetes, AKS, EKS, GKE and OpenShift.
+type: application
+version: 0.1.0
+appVersion: "2026.12.0"
+kubeVersion: ">=1.27.0-0"
+sources:
+  - https://github.com/cloudflare/cloudflared
+keywords:
+  - cloudflare
+  - cloudflared
+  - tunnel
+  - zero-trust
+  - openshift
+  - gke
+  - aks
+  - eks
+maintainers:
+  - name: Talor Holloway
+annotations:
+  artifacthub.io/license: MIT

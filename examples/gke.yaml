@@ -1,0 +1,38 @@
+---
+# GKE: tunnel token in Google Secret Manager, read through GKE's managed Secret Manager
+# add-on (--enable-secret-manager) with Workload Identity Federation for GKE. The IAM
+# binding's principal names the namespace and service account, so the service account name
+# is fixed here. See the README for the SecretProviderClass.
+platform: kubernetes
+
+serviceAccount:
+  name: cloudflared
+
+# The add-on registers its own driver. Leave this out if you run the upstream Secrets Store
+# CSI Driver with the Google provider (provider: gcp) instead.
+secretsStoreCsi:
+  driver: secrets-store-gke.csi.k8s.io
+
+tunnels:
+  - name: web
+    replicas: 3
+    secretProviderClass:
+      name: cloudflared-web
+
+# Autopilot and Dataplane V2 clusters enforce NetworkPolicy. Standard clusters without
+# Dataplane V2 need network policy enforcement turned on.
+networkPolicy:
+  enabled: true
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: web
+      ports:
+        - {port: 8080, protocol: TCP}
+
+# Standard clusters only, where not every node pool runs the GKE metadata server.
+# Autopilot rejects this selector.
+# nodeSelector:
+#   kubernetes.io/os: linux
+#   iam.gke.io/gke-metadata-server-enabled: "true"

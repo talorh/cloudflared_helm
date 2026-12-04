@@ -1,0 +1,206 @@
+---
+suite: cloudflared deployment
+templates: [deployment.yaml]
+values: [values-fixture.yaml]
+release: {name: t, namespace: cf}
+tests:
+  - it: creates one Deployment per tunnel
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: Deployment}
+
+  - it: runs cloudflared tunnel run with the config file and no secret in env or args
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [--no-autoupdate, --config, /etc/cloudflared/config/config.yaml, tunnel, run]
+      - notExists: {path: 'spec.template.spec.containers[0].env'}
+      - notExists: {path: 'spec.template.spec.containers[0].envFrom'}
+
+  - it: meets Pod Security restricted on Kubernetes with the image's UID
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set: {platform: kubernetes}
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.runAsUser, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation', value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.capabilities.drop', value: [ALL]}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - notExists:
+          path: 'spec.template.metadata.annotations["openshift.io/required-scc"]'
+
+  - it: limits the ICMP sysctl to the pod's group
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set: {platform: kubernetes}
+    asserts:
+      - contains:
+          path: spec.template.spec.securityContext.sysctls
+          content: {name: net.ipv4.ping_group_range, value: "65532 65532"}
+
+  - it: leaves the IDs to restricted-v2 on OpenShift and pins the SCC
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set: {platform: openshift}
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.runAsUser}
+      - notExists: {path: spec.template.spec.securityContext.runAsGroup}
+      - notExists: {path: spec.template.spec.securityContext.fsGroup}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: 'spec.template.metadata.annotations["openshift.io/required-scc"]'
+          value: restricted-v2
+      - contains:
+          path: spec.template.spec.securityContext.sysctls
+          content: {name: net.ipv4.ping_group_range, value: "0 0"}
+
+  - it: detects OpenShift from the security.openshift.io API
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    capabilities:
+      apiVersions: [security.openshift.io/v1]
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.runAsUser}
+      - exists:
+          path: 'spec.template.metadata.annotations["openshift.io/required-scc"]'
+
+  - it: keeps the image's UID under a non-restricted SCC such as nonroot-v2
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set: {platform: openshift, openshift.scc: nonroot-v2}
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.runAsUser, value: 65532}
+      - equal:
+          path: 'spec.template.metadata.annotations["openshift.io/required-scc"]'
+          value: nonroot-v2
+
+  - it: drops the sysctl when icmpProxy is off
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set: {icmpProxy: false}
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.sysctls}
+
+  - it: validates ingress in an init container for locally managed tunnels only
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].args
+          value: [tunnel, --config, /etc/cloudflared/config/config.yaml, ingress, validate]
+        documentSelector: {path: metadata.name, value: t-cloudflared-intranet}
+      - notExists:
+          path: spec.template.spec.initContainers
+        documentSelector: {path: metadata.name, value: t-cloudflared-web}
+
+  - it: skips the init container when validateIngress is off
+    documentSelector: {path: metadata.name, value: t-cloudflared-intranet}
+    set: {validateIngress: false}
+    asserts:
+      - notExists: {path: spec.template.spec.initContainers}
+
+  - it: mounts the chart's Secret as a 0440 file
+    documentSelector: {path: metadata.name, value: t-cloudflared-intranet}
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: secret
+            secret:
+              secretName: t-cloudflared-intranet
+              defaultMode: 288
+              items: [{key: credentials.json, path: credentials.json}]
+
+  - it: maps an existing Secret's key to the token file
+    set:
+      tunnelTokens: null
+      tunnelCredentials: null
+      tunnels: [{name: web, existingSecret: {name: my-token, key: tunnel-token}}]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: secret
+            secret:
+              secretName: my-token
+              defaultMode: 288
+              items: [{key: tunnel-token, path: token}]
+
+  - it: mounts a SecretProviderClass through the Secrets Store CSI driver
+    set:
+      tunnelTokens: null
+      tunnelCredentials: null
+      tunnels: [{name: web, secretProviderClass: {name: kv-web}}]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: secret
+            csi:
+              driver: secrets-store.csi.k8s.io
+              readOnly: true
+              volumeAttributes: {secretProviderClass: kv-web}
+
+  - it: takes the CSI driver from secretsStoreCsi
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set:
+      tunnelTokens: null
+      tunnelCredentials: null
+      secretsStoreCsi: {driver: secrets-store-gke.csi.k8s.io}
+      tunnels: [{name: web, secretProviderClass: {name: sm-web}}]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: secret
+            csi:
+              driver: secrets-store-gke.csi.k8s.io
+              readOnly: true
+              volumeAttributes: {secretProviderClass: sm-web}
+
+  - it: lets a tunnel override the CSI driver
+    documentSelector: {path: metadata.name, value: t-cloudflared-other}
+    set:
+      tunnelTokens: null
+      tunnelCredentials: null
+      secretsStoreCsi: {driver: secrets-store-gke.csi.k8s.io}
+      tunnels:
+        - {name: other, secretProviderClass: {name: sm-other, driver: secrets-store.csi.k8s.io}}
+    asserts:
+      - equal: {path: "spec.template.spec.volumes[1].csi.driver", value: secrets-store.csi.k8s.io}
+
+  - it: scales a disabled tunnel to zero
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set:
+      tunnels: [{name: web, enabled: false}]
+    asserts:
+      - equal: {path: spec.replicas, value: 0}
+
+  - it: takes replicas from the tunnel, then tunnelDefaults
+    asserts:
+      - equal: {path: spec.replicas, value: 3}
+        documentSelector: {path: metadata.name, value: t-cloudflared-intranet}
+      - equal: {path: spec.replicas, value: 2}
+        documentSelector: {path: metadata.name, value: t-cloudflared-web}
+
+  - it: rolls pods when the config or secret changes
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    asserts:
+      - exists:
+          path: 'spec.template.metadata.annotations["checksum/config"]'
+      - exists:
+          path: 'spec.template.metadata.annotations["checksum/secret"]'
+
+  - it: uses a digest over the tag
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    set:
+      image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/cloudflare/cloudflared@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+  - it: spreads each tunnel's replicas across zones and nodes
+    documentSelector: {path: metadata.name, value: t-cloudflared-web}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.topologySpreadConstraints, count: 2}
+      - equal:
+          path: 'spec.template.spec.topologySpreadConstraints[0].labelSelector.matchLabels["cloudflared/tunnel"]'
+          value: web

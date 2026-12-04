@@ -1,0 +1,58 @@
+---
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v4.2.2
+  HELM_UNITTEST_VERSION: v1.3.0
+  KUBECONFORM_VERSION: v0.8.0
+  KUBERNETES_VERSION: 1.31.0
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install helm-unittest and kubeconform
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION" --verify=false
+          go install "github.com/yannh/kubeconform/cmd/kubeconform@$KUBECONFORM_VERSION"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Check no plaintext tunnel secrets outside tests
+        run: |
+          if grep -rnE "eyJhIjo[i]|TunnelSecre[t]: *[A-Za-z0-9+/=]{20,}" --exclude-dir=tests --exclude-dir=.git . ; then
+            echo "Plaintext tunnel secret. Keep secrets out of the repository."; exit 1
+          fi
+      - name: Run yamllint
+        run: yamllint .
+      - name: Run helm lint
+        run: |
+          helm lint --strict charts/cloudflared
+          for f in examples/*.yaml; do helm lint --strict charts/cloudflared -f "$f"; done
+      - name: Run unit tests
+        run: helm unittest charts/cloudflared
+      - name: Validate rendered manifests
+        run: |
+          for f in examples/*.yaml; do
+            echo "== $f"
+            helm template ci charts/cloudflared -n ci -f "$f" \
+              | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+                  -schema-location default \
+                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          done

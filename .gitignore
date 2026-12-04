@@ -1,0 +1,29 @@
+# Secrets. Keep tunnel tokens and credentials out of git.
+*.pem
+*.key
+*.token
+*token*.txt
+credentials.json
+*credentials*.json
+secrets.yaml
+secrets.yml
+*.secret.yaml
+*.dec.yaml
+values.local.yaml
+*.local.yaml
+.env
+.env.*
+kubeconfig*
+
+# Helm
+charts/*/charts/
+charts/*/Chart.lock
+*.tgz
+charts/*/tests/__snapshot__/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

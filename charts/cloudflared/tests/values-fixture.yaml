@@ -1,0 +1,18 @@
+---
+# Fake secrets for tests only. The tunnel 11111111-... does not exist.
+tunnels:
+  - name: web
+  - name: intranet
+    replicas: 3
+    tags: {env: prod}
+    ingress:
+      - hostname: wiki.example.net
+        service: http://wiki.intranet.svc.cluster.local:8080
+      - service: http_status:404
+tunnelTokens:
+  web: eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJ0IjoiMTExMTExMTEtMjIyMi00MzMzLTg0NDQtNTU1NTU1NTU1NTU1IiwicyI6IlptRnJaUT09In0=
+tunnelCredentials:
+  intranet:
+    AccountTag: 0123456789abcdef0123456789abcdef
+    TunnelID: 11111111-2222-4333-8444-555555555555
+    TunnelSecret: ZmFrZQ==

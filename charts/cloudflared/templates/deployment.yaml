@@ -1,0 +1,174 @@
+{{- $openshift := include "cloudflared.isOpenShift" . }}
+{{- range $tunnel := include "cloudflared.tunnels" . | fromJsonArray }}
+{{- $ctx := dict "root" $ "tunnel" $tunnel }}
+{{- $configPath := "/etc/cloudflared/config/config.yaml" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $tunnel.resourceName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "cloudflared.tunnelLabels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ ternary (int $tunnel.replicas) 0 $tunnel.enabled }}
+  revisionHistoryLimit: 5
+  strategy:
+    {{- toYaml $.Values.updateStrategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "cloudflared.tunnelSelectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cloudflared.tunnelLabels" $ctx | nindent 8 }}
+        {{- with $.Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include "cloudflared.config" $ctx | sha256sum }}
+        {{- if has $tunnel.secretSource (list "tunnelTokens" "tunnelCredentials") }}
+        checksum/secret: {{ include "cloudflared.secretData" $ctx | sha256sum }}
+        {{- end }}
+        {{- if $openshift }}
+        openshift.io/required-scc: {{ $.Values.openshift.scc | quote }}
+        {{- end }}
+        {{- with $.Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "cloudflared.serviceAccountName" $ }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
+      {{- with $.Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "cloudflared.podSecurityContext" $ | nindent 8 }}
+      {{- if and (eq $tunnel.mode "local") $.Values.validateIngress }}
+      initContainers:
+        - name: validate-ingress
+          image: {{ include "cloudflared.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: [cloudflared]
+          args: [tunnel, --config, {{ $configPath }}, ingress, validate]
+          securityContext:
+            {{- include "cloudflared.containerSecurityContext" $ | nindent 12 }}
+          {{- with $tunnel.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cloudflared/config
+              readOnly: true
+      {{- end }}
+      containers:
+        - name: cloudflared
+          image: {{ include "cloudflared.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: [cloudflared]
+          args: [--no-autoupdate, --config, {{ $configPath }}, tunnel, run]
+          ports:
+            - name: metrics
+              containerPort: {{ $.Values.metrics.port }}
+              protocol: TCP
+          {{- with $.Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "cloudflared.containerSecurityContext" $ | nindent 12 }}
+          {{- with $tunnel.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cloudflared/config
+              readOnly: true
+            - name: secret
+              mountPath: /etc/cloudflared/secret
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- with $.Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $tunnel.resourceName }}
+        - name: secret
+          {{- if eq $tunnel.secretSource "secretProviderClass" }}
+          csi:
+            driver: {{ $tunnel.secretProviderClass.driver | default $.Values.secretsStoreCsi.driver }}
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ $tunnel.secretProviderClass.name }}
+          {{- else }}
+          {{- $secretName := $tunnel.resourceName }}
+          {{- $secretKey := $tunnel.secretFile }}
+          {{- if eq $tunnel.secretSource "existingSecret" }}
+          {{- $secretName = $tunnel.existingSecret.name }}
+          {{- $secretKey = $tunnel.existingSecret.key | default $tunnel.secretFile }}
+          {{- end }}
+          secret:
+            secretName: {{ $secretName }}
+            defaultMode: 288 # 0440: readable through fsGroup only
+            items:
+              - key: {{ $secretKey }}
+                path: {{ $tunnel.secretFile }}
+          {{- end }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        {{- with $.Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if $.Values.topologySpread.enabled }}
+      topologySpreadConstraints:
+        {{- range $key, $whenUnsatisfiable := dict "topology.kubernetes.io/zone" $.Values.topologySpread.zone "kubernetes.io/hostname" $.Values.topologySpread.node }}
+        - maxSkew: 1
+          topologyKey: {{ $key }}
+          whenUnsatisfiable: {{ $whenUnsatisfiable }}
+          labelSelector:
+            matchLabels:
+              {{- include "cloudflared.tunnelSelectorLabels" $ctx | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+        {{- end }}
+      {{- end }}
+      {{- with $.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.dnsPolicy }}
+      dnsPolicy: {{ . }}
+      {{- end }}
+      {{- with $.Values.dnsConfig }}
+      dnsConfig:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

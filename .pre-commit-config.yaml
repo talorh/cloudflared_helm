@@ -1,0 +1,38 @@
+---
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+
+  - repo: local
+    hooks:
+      - id: no-plaintext-tunnel-secrets
+        name: Check tunnel secrets are not committed
+        entry: >-
+          sh -c 'if grep -nE "eyJhIjo[i]|TunnelSecre[t]: *[A-Za-z0-9+/=]{20,}" "$@"; then
+          echo "Plaintext tunnel secret. Keep it in a secret store or an encrypted values file."; exit 1; fi' --
+        language: system
+        files: \.ya?ml$
+        exclude: ^charts/cloudflared/tests/
+      - id: helm-lint
+        name: Lint the chart
+        entry: helm lint --strict charts/cloudflared
+        language: system
+        pass_filenames: false
+        files: ^(charts|examples)/
+      - id: helm-unittest
+        name: Run chart unit tests
+        entry: helm unittest charts/cloudflared
+        language: system
+        pass_filenames: false
+        files: ^charts/

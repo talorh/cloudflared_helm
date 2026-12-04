@@ -1,0 +1,26 @@
+{{- $tunnels := include "cloudflared.tunnels" . | fromJsonArray }}
+{{- $openshift := include "cloudflared.isOpenShift" . }}
+Platform: {{ ternary (printf "OpenShift (SCC %s)" .Values.openshift.scc) "Kubernetes" (not (empty $openshift)) }}
+{{- if eq .Values.platform "auto" }} - detected; set platform explicitly when rendering offline.{{ end }}
+
+{{- if not $tunnels }}
+
+No tunnels are configured. Add them under `tunnels` and upgrade.
+{{- else }}
+
+Tunnels:
+{{- range $tunnel := $tunnels }}
+  {{ $tunnel.name }}: {{ $tunnel.mode }}ly managed, {{ ternary (printf "%d replicas" (int $tunnel.replicas)) "disabled (0 replicas)" $tunnel.enabled }}, secret from {{ $tunnel.secretSource }}
+{{- end }}
+
+Check them:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ (first $tunnels).resourceName }}
+
+Each pod reports ready once it holds an edge connection (/ready on port {{ .Values.metrics.port }}).
+{{- end }}
+{{- if or (.Values.tunnelTokens) (.Values.tunnelCredentials) }}
+
+The chart holds tunnel secrets from tunnelTokens or tunnelCredentials. They are stored in
+the release record too; prefer existingSecret or secretProviderClass in production.
+{{- end }}
