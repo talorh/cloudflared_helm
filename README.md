@@ -12,11 +12,6 @@ locked down to Pod Security `restricted` and OpenShift `restricted-v2`.
 > cloudflared itself, see
 > [Cloudflare's documentation](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/).
 
-It is the Kubernetes counterpart of the
-[cloudflared Ansible role](https://github.com/talorh/cloudflared_ansible), with the same tunnel
-model: a list of named tunnels, each remotely managed (token) or locally managed (credentials
-JSON and ingress rules), with defaults every tunnel inherits.
-
 ## How it works
 
 ```mermaid
@@ -330,8 +325,7 @@ Each tunnel takes its token or credentials from exactly one source:
 With `tunnelTokens` and `tunnelCredentials` the secret is also stored in the Helm release
 record and shown by `helm get values`. Pass them from an encrypted values file (helm-secrets,
 SOPS) or `--set-file`, never from a committed plaintext file. Both accept a map or the same map
-as a JSON string, so AAP and other injectors that pass JSON work as they do with the Ansible
-role:
+as a JSON string, for pipelines that inject secrets as JSON:
 
 ```sh
 helm upgrade --install cloudflared ./charts/cloudflared -n cloudflared -f values.yaml \
@@ -718,20 +712,6 @@ Start with `kubectl -n <namespace> logs deploy/<release>-cloudflared-<name>` and
 | `tolerations`, `affinity` | empty | Scheduling |
 | `dnsPolicy`, `dnsConfig` | empty | DNS settings |
 | `extraVolumes`, `extraVolumeMounts` | `[]` | For example an origin CA bundle for `originRequest.caPool` |
-
-### Coming from the Ansible role
-
-| Ansible | Helm |
-| --- | --- |
-| `cloudflared_tunnels` | `tunnels` |
-| `cloudflared_tunnel_defaults` | `tunnelDefaults` |
-| `cloudflared_tunnel_tokens` | `tunnelTokens`, or better `existingSecret` / `secretProviderClass` |
-| `cloudflared_tunnel_credentials` | `tunnelCredentials`, or better `existingSecret` / `secretProviderClass` |
-| `cloudflared_version` | `image.tag` |
-| `cloudflared_icmp_proxy` | `icmpProxy` |
-| `cloudflared_metrics_base_port` | `metrics.port`. Every pod has its own address, so all tunnels share one port. |
-| `cloudflared_verify_ready` | The startup and readiness probes. |
-| `cloudflared_udp_buffer_size` | Not set by the chart. `net.core.rmem_max` is a node sysctl; set it on the nodes if you need it. |
 
 ## Contributing
 
