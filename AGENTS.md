@@ -3,6 +3,11 @@
 Instructions for coding agents working in this repository. Humans should start
 with [README.md](README.md).
 
+**Adding this chart to another project** (an umbrella chart, a platform repo,
+Argo CD or Flux)? Read [charts/cloudflared/AGENTS.md](charts/cloudflared/AGENTS.md)
+first. It covers protecting tunnel secrets, how to bring the chart in, and the
+subchart gotchas. It lives inside the chart so it travels with any copy.
+
 ## Ground rules
 
 - Ask before any commit, push, merge, tag or destructive git operation.
@@ -13,8 +18,10 @@ with [README.md](README.md).
 - Read `_helpers.tpl` before changing how tunnels are resolved, validated or
   how secrets reach the pod.
 - Report what you changed and which checks you ran, with their results.
-- `README.md` and this file are the only prose documents. Do not add design
-  notes, plans, ADRs, changelogs or summaries.
+- `README.md`, this file and `charts/cloudflared/AGENTS.md` are the only prose
+  documents. Do not add design notes, plans, ADRs, changelogs or summaries.
+- Never print, paste or commit a real tunnel token or credentials JSON, and
+  never ask the user for one. See [Secrets](#secrets).
 - Keep the tunnel model and README conventions in step with the sibling
   [cloudflared Ansible role](https://github.com/talorh/cloudflared_ansible).
 
@@ -23,6 +30,7 @@ with [README.md](README.md).
 | Path | Purpose |
 | --- | --- |
 | `charts/cloudflared/` | The chart. One deployable unit. |
+| `charts/cloudflared/AGENTS.md` | Instructions for agents reusing the chart in another project. Excluded from the package by `.helmignore`. Update it when a value, the secret flow or subchart behaviour changes. |
 | `charts/cloudflared/values.yaml` | Operator-tunable defaults, every key commented. No logic. |
 | `charts/cloudflared/values.schema.json` | Typed inputs. Source of truth for every value. `additionalProperties: false` throughout. |
 | `charts/cloudflared/templates/_helpers.tpl` | Names, labels, platform detection, security contexts, and `cloudflared.tunnels`, which merges defaults and validates every tunnel. |

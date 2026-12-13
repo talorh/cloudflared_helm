@@ -241,6 +241,10 @@ the dashboard with one connector per pod.
 For self-managed clusters, AKS, EKS, GKE and OpenShift, start from the files in
 [examples](examples) and the platform sections below.
 
+Adding the chart to a larger project with an AI coding agent? Point the agent at
+[charts/cloudflared/AGENTS.md](charts/cloudflared/AGENTS.md). It covers keeping tunnel secrets out
+of Git, Helm values and chat logs, and using the chart as a dependency of an umbrella chart.
+
 ## Tunnels
 
 A tunnel **with** `ingress` is locally managed: the routes live in the chart, and it needs a
